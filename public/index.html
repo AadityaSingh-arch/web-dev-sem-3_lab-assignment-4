@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Secure Connect</title>
+<style>
+  body{font-family:system-ui,sans-serif;max-width:760px;margin:24px auto;padding:0 12px;color:#1f2937}
+  h1{font-size:1.4rem} fieldset{margin:12px 0;border:1px solid #d1d5db;border-radius:8px}
+  input,button{padding:8px;margin:4px 4px 4px 0;font-size:14px}
+  button{cursor:pointer} #log{height:260px;overflow:auto;border:1px solid #d1d5db;border-radius:8px;padding:8px;background:#f9fafb;font-size:14px}
+  .sys{color:#6b7280;font-style:italic} #status{font-size:13px;color:#2563eb} pre{background:#f3f4f6;padding:8px;border-radius:6px;overflow:auto}
+</style>
+</head>
+<body>
+<h1>Secure Connect &amp; Communication Platform</h1>
+<div id="status">Not logged in</div>
+
+<fieldset><legend>1. Sign up / Log in</legend>
+  <input id="username" placeholder="username (signup only)" />
+  <input id="email" placeholder="email" />
+  <input id="password" type="password" placeholder="password" />
+  <button onclick="signup()">Sign up</button>
+  <button onclick="login()">Log in</button>
+  <button onclick="logout()">Log out</button>
+</fieldset>
+
+<fieldset><legend>2. Notes (protected API)</legend>
+  <input id="ntitle" placeholder="title" /><input id="ncontent" placeholder="content" />
+  <button onclick="addNote()">Add note</button>
+  <button onclick="listNotes()">My notes</button>
+  <pre id="notes">-</pre>
+</fieldset>
+
+<fieldset><legend>3. Real-time chat (Socket.IO)</legend>
+  <input id="room" value="general" style="width:110px" />
+  <button onclick="joinRoom()">Join room</button>
+  <div id="log"></div>
+  <div id="typing" class="sys"></div>
+  <input id="msg" placeholder="Type a message" style="width:60%" oninput="typing()" onkeydown="if(event.key==='Enter')send()" />
+  <button onclick="send()">Send</button>
+</fieldset>
+
+<script src="/socket.io/socket.io.js"></script>
+<script>
+let token = null, socket = null, currentRoom = 'general', typingTimer;
+const $ = (id) => document.getElementById(id);
+const status = (t) => ($('status').textContent = t);
+const api = async (url, method = 'GET', body) => {
+  const res = await fetch(url, {
+    method,
+    headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  return { status: res.status, data: await res.json() };
+};
+const line = (text, cls) => { const d = document.createElement('div'); if (cls) d.className = cls; d.textContent = text; $('log').appendChild(d); $('log').scrollTop = 1e9; };
+
+async function signup() {
+  const r = await api('/api/auth/signup', 'POST', { username: $('username').value, email: $('email').value, password: $('password').value });
+  status(r.status + ' ' + r.data.message);
+}
+async function login() {
+  const r = await api('/api/auth/login', 'POST', { email: $('email').value, password: $('password').value });
+  status(r.status + ' ' + r.data.message);
+  if (r.data.token) { token = r.data.token; connectSocket(); }
+}
+async function logout() {
+  await api('/api/auth/logout', 'POST'); token = null;
+  if (socket) socket.disconnect();
+  status('Logged out');
+}
+async function addNote() {
+  const r = await api('/api/notes', 'POST', { title: $('ntitle').value, content: $('ncontent').value });
+  $('notes').textContent = JSON.stringify(r.data, null, 2);
+}
+async function listNotes() {
+  const r = await api('/api/notes');
+  $('notes').textContent = r.status + '\n' + JSON.stringify(r.data, null, 2);
+}
+
+function connectSocket() {
+  if (socket) socket.disconnect();
+  socket = io({ auth: { token } });
+  socket.on('connect', () => line('Connected as ' + socket.id, 'sys'));
+  socket.on('connect_error', (e) => line('Socket error: ' + e.message, 'sys'));
+  socket.on('history', (h) => h.messages.forEach((m) => line(`[${h.room}] ${m.username}: ${m.text}`)));
+  socket.on('chatMessage', (m) => line(`[${m.room}] ${m.username}: ${m.text}`));
+  socket.on('system', (m) => line(m.text, 'sys'));
+  socket.on('typing', (t) => { $('typing').textContent = t.username + ' is typing...'; clearTimeout(typingTimer); typingTimer = setTimeout(() => ($('typing').textContent = ''), 1200); });
+}
+function joinRoom() { if (!socket) return; currentRoom = $('room').value || 'general'; socket.emit('joinRoom', currentRoom); line('Joined ' + currentRoom, 'sys'); }
+function send() { if (!socket || !$('msg').value) return; socket.emit('chatMessage', { room: currentRoom, text: $('msg').value }); $('msg').value = ''; }
+function typing() { if (socket) socket.emit('typing', currentRoom); }
+</script>
+</body>
+</html>
